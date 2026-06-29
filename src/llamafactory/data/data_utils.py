@@ -13,6 +13,8 @@
 # limitations under the License.
 
 import json
+import math
+import random
 from enum import StrEnum, unique
 from typing import TYPE_CHECKING, Any, Optional, TypedDict, Union
 
@@ -48,10 +50,124 @@ class DatasetModule(TypedDict):
     eval_dataset: Optional[Union["Dataset", "IterableDataset", dict[str, "Dataset"]]]
 
 
+def _curriculum_bucket_quota(
+    sizes: list[int],
+    epochs: list[int],
+    priorities: list[float],
+    strength: float,
+    num_buckets: int,
+) -> list[list[int]]:
+    r"""Compute per-dataset, per-bucket sample quotas for curriculum mixing.
+
+    Returns a matrix ``quota[i][b]`` = number of samples from dataset i in bucket b,
+    such that ``sum_b quota[i][b] == sizes[i] * epochs[i]`` exactly (mass preserving).
+    Higher-priority datasets are front-loaded (more in early buckets); lower-priority
+    datasets are back-loaded. ``strength=0`` yields a uniform (proportional) distribution.
+    """
+    if not len(sizes) == len(epochs) == len(priorities):
+        raise ValueError("`sizes`, `epochs` and `priorities` must have equal length.")
+
+    totals = [sizes[i] * epochs[i] for i in range(len(sizes))]
+
+    rmin, rmax = min(priorities), max(priorities)
+    if rmax > rmin:
+        pnorm = [2.0 * (r - rmin) / (rmax - rmin) - 1.0 for r in priorities]
+    else:
+        pnorm = [0.0 for _ in priorities]
+
+    def cdf(x: float, pn: float) -> float:  # G_i(x) = x + s*pn*x*(1-x), G(0)=0, G(1)=1
+        return x + strength * pn * x * (1.0 - x)
+
+    quota: list[list[int]] = []
+    for i in range(len(sizes)):
+        fracs = [
+            (cdf((b + 1) / num_buckets, pnorm[i]) - cdf(b / num_buckets, pnorm[i])) * totals[i]
+            for b in range(num_buckets)
+        ]
+        floors = [int(math.floor(f)) for f in fracs]
+        remainder = totals[i] - sum(floors)  # >= 0 since sum(fracs) == totals[i]
+        # largest-remainder: give the leftover counts to buckets with the largest fractional parts
+        remainders = [fracs[b] - floors[b] for b in range(num_buckets)]
+        order = sorted(range(num_buckets), key=lambda b: remainders[b], reverse=True)
+        for b in order[:remainder]:
+            floors[b] += 1
+
+        quota.append(floors)
+
+    return quota
+
+
+def build_curriculum_dataset(
+    datasets: list["Dataset"],
+    epochs: list[int],
+    priorities: list[float],
+    data_args: "DataArguments",
+    seed: int,
+) -> "Dataset":
+    r"""Build a deterministically ordered dataset for curriculum mixing.
+
+    Each dataset i contributes `len(datasets[i]) * epochs[i]` rows (epoch replication). Rows are
+    placed into progress buckets per `_curriculum_bucket_quota`, shuffled within each
+    bucket (seeded), and concatenated in bucket order. The resulting fixed order must be
+    consumed by a sequential sampler to preserve the curriculum.
+
+    The returned dataset keeps an in-memory index list of the ordered rows; the underlying
+    row data is not duplicated (HuggingFace ``Dataset.select`` is index-based).
+    """
+    if any(not isinstance(e, int) or e < 1 for e in epochs):
+        raise ValueError("Each dataset `epoch` must be a positive integer for curriculum mixing.")
+
+    if getattr(data_args, "packing", False):
+        logger.warning_rank0_once(
+            "Curriculum mixing with packing blends samples within preprocessing batches, "
+            "which softens fine-grained ordering. Keep `curriculum_num_buckets` small if using packing."
+        )
+
+    sizes = [len(d) for d in datasets]
+    quota = _curriculum_bucket_quota(
+        sizes, epochs, priorities, data_args.curriculum_strength, data_args.curriculum_num_buckets
+    )
+
+    concatenated = concatenate_datasets(datasets)
+    offsets, acc = [], 0
+    for size in sizes:
+        offsets.append(acc)
+        acc += size
+
+    rng = random.Random(seed)
+    cursors = [0] * len(datasets)
+    order: list[int] = []
+    for b in range(data_args.curriculum_num_buckets):
+        bucket: list[int] = []
+        for i in range(len(datasets)):
+            for _ in range(quota[i][b]):
+                local = cursors[i] % sizes[i]  # cycle to realize epoch replication
+                cursors[i] += 1
+                bucket.append(offsets[i] + local)
+
+        rng.shuffle(bucket)
+        order.extend(bucket)
+
+    return concatenated.select(order)
+
+
 def merge_dataset(
-    all_datasets: list[Union["Dataset", "IterableDataset"]], data_args: "DataArguments", seed: int
+    all_datasets: list[Union["Dataset", "IterableDataset"]],
+    data_args: "DataArguments",
+    seed: int,
+    epochs: Optional[list[int]] = None,
+    priorities: Optional[list[float]] = None,
 ) -> Union["Dataset", "IterableDataset"]:
     r"""Merge multiple datasets to a unified dataset."""
+    if data_args.mix_strategy == "curriculum":
+        if epochs is None:
+            epochs = [1] * len(all_datasets)
+
+        if priorities is None:
+            priorities = [0.0] * len(all_datasets)
+
+        return build_curriculum_dataset(all_datasets, epochs, priorities, data_args, seed)
+
     if len(all_datasets) == 1:
         return all_datasets[0]
 

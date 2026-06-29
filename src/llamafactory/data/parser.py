@@ -37,6 +37,8 @@ class DatasetAttr:
     split: str = "train"
     folder: str | None = None
     num_samples: int | None = None
+    epoch: int = 1
+    priority: float = 0.0
     # common columns
     system: str | None = None
     tools: str | None = None
@@ -76,6 +78,8 @@ class DatasetAttr:
         self.set_attr("split", attr, default="train")
         self.set_attr("folder", attr)
         self.set_attr("num_samples", attr)
+        self.set_attr("epoch", attr, default=1)
+        self.set_attr("priority", attr, default=0.0)
 
         if "columns" in attr:
             column_names = ["prompt", "query", "response", "history", "messages", "system", "tools"]

@@ -63,15 +63,21 @@ class DataArguments:
         default=16384,
         metadata={"help": "Size of the buffer to randomly sample examples from in dataset streaming."},
     )
-    mix_strategy: Literal["concat", "interleave_under", "interleave_over", "interleave_once"] = field(
+    mix_strategy: Literal["concat", "interleave_under", "interleave_over", "interleave_once", "curriculum"] = field(
         default="concat",
-        metadata={
-            "help": "Strategy to use in dataset mixing (concat/interleave) (undersampling/oversampling/sampling w.o. replacement)."
-        },
+        metadata={"help": "Strategy to use in dataset mixing (concat/interleave/curriculum)."},
     )
     interleave_probs: str | None = field(
         default=None,
         metadata={"help": "Probabilities to sample data from datasets. Use commas to separate multiple datasets."},
+    )
+    curriculum_strength: float = field(
+        default=1.0,
+        metadata={"help": "Global tilt strength s in [0,1] for curriculum mixing (0 = no curriculum)."},
+    )
+    curriculum_num_buckets: int = field(
+        default=100,
+        metadata={"help": "Number of progress buckets for curriculum mixing; higher is smoother."},
     )
     overwrite_cache: bool = field(
         default=False,
@@ -166,12 +172,30 @@ class DataArguments:
             if self.mix_strategy == "concat":
                 raise ValueError("`interleave_probs` is only valid for interleaved mixing.")
 
+            if self.mix_strategy == "curriculum":
+                raise ValueError("`interleave_probs` is not valid for curriculum mixing.")
+
             self.interleave_probs = list(map(float, split_arg(self.interleave_probs)))
             if self.dataset is not None and len(self.dataset) != len(self.interleave_probs):
                 raise ValueError("The length of dataset and interleave probs should be identical.")
 
             if self.eval_dataset is not None and len(self.eval_dataset) != len(self.interleave_probs):
                 raise ValueError("The length of eval dataset and interleave probs should be identical.")
+
+        if self.mix_strategy == "curriculum":
+            if self.streaming:
+                raise ValueError("`mix_strategy=curriculum` is incompatible with streaming.")
+
+            if self.val_size > 1e-6:
+                raise ValueError(
+                    "`val_size` split shuffles data and breaks curriculum order; use `eval_dataset` instead."
+                )
+
+            if not 0.0 <= self.curriculum_strength <= 1.0:
+                raise ValueError("`curriculum_strength` must be in the range [0, 1].")
+
+            if self.curriculum_num_buckets < 1:
+                raise ValueError("`curriculum_num_buckets` must be >= 1.")
 
         if self.streaming and self.val_size > 1e-6 and self.val_size < 1:
             raise ValueError("Streaming mode should have an integer val size.")

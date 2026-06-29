@@ -414,6 +414,21 @@ def get_train_args(args: dict[str, Any] | list[str] | None = None) -> _TRAIN_CLS
 
     _set_env_vars()
     _verify_model_args(model_args, data_args, finetuning_args)
+
+    if data_args.mix_strategy == "curriculum":
+        if getattr(training_args, "group_by_length", False):
+            raise ValueError("`group_by_length` reorders samples and is incompatible with curriculum mixing.")
+
+        if not finetuning_args.disable_shuffling:
+            finetuning_args.disable_shuffling = True
+            logger.info_rank0("Curriculum mixing enabled: forcing `disable_shuffling=True` to preserve order.")
+
+        if training_args.num_train_epochs > 1:
+            logger.warning_rank0(
+                "Curriculum mixing builds a single-pass schedule; `num_train_epochs > 1` replays the same "
+                "curriculum each epoch. Use per-dataset `epoch` in dataset_info.json to control repetition."
+            )
+
     _check_extra_dependencies(model_args, finetuning_args, training_args)
     _verify_trackio_args(training_args)
 

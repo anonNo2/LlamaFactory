@@ -16,6 +16,8 @@
   "split": "所使用的数据集切分（可选，默认：train）",
   "folder": "Hugging Face 仓库的文件夹名称（可选，默认：None）",
   "num_samples": "该数据集所使用的样本数量。（可选，默认：None）",
+  "epoch": "课程式混合（mix_strategy=curriculum）时该数据集的复制份数，决定其总量。（可选，默认：1）",
+  "priority": "课程式混合时该数据集的相对优先级，优先级高则训练前期出现更密集、低则末期更密集。（可选，默认：0.0）",
   "columns（可选）": {
     "prompt": "数据集代表提示词的表头名称（默认：instruction）",
     "query": "数据集代表请求的表头名称（默认：input）",

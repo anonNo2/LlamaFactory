@@ -174,16 +174,22 @@ def _get_merged_dataset(
         return None
 
     datasets = {}
+    dataset_attrs = []
     for dataset_name, dataset_attr in zip(dataset_names, get_dataset_list(dataset_names, data_args.dataset_dir)):
         if (stage == "rm" and dataset_attr.ranking is False) or (stage != "rm" and dataset_attr.ranking is True):
             raise ValueError("The dataset is not applicable in the current training stage.")
 
         datasets[dataset_name] = _load_single_dataset(dataset_attr, model_args, data_args, training_args)
+        dataset_attrs.append(dataset_attr)
 
     if return_dict:
         return datasets
     else:
-        return merge_dataset(list(datasets.values()), data_args, seed=training_args.seed)
+        epochs = [attr.epoch for attr in dataset_attrs]
+        priorities = [attr.priority for attr in dataset_attrs]
+        return merge_dataset(
+            list(datasets.values()), data_args, seed=training_args.seed, epochs=epochs, priorities=priorities
+        )
 
 
 def _get_dataset_processor(

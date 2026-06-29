@@ -17,6 +17,8 @@ Currently we support datasets in **alpaca** and **sharegpt** format. Allowed fil
   "split": "the name of dataset split to be used. (optional, default: train)",
   "folder": "the name of the folder of the dataset repository on the Hugging Face hub. (optional, default: None)",
   "num_samples": "the number of samples in the dataset to be used. (optional, default: None)",
+  "epoch": "replication factor of this dataset for curriculum mixing (mix_strategy=curriculum); controls its total volume. (optional, default: 1)",
+  "priority": "relative priority of this dataset for curriculum mixing; higher priority appears denser early in training, lower denser late. (optional, default: 0.0)",
   "columns (optional)": {
     "prompt": "the column name in the dataset containing the prompts. (default: instruction)",
     "query": "the column name in the dataset containing the queries. (default: input)",
