@@ -24,21 +24,19 @@ LlamaFactory 原有的多数据集混合（`mix_strategy`）只能控制**静态
 
 ## 2. 快速上手
 
-### 2.1 在 `dataset_info.json` 为每个数据集声明 `epoch` / `priority`
+`epoch` / `priority` 是**训练/策略属性**（这一次实验“怎么用”数据），不是数据本身的定义，因此在**训练 YAML 的 `curriculum:` 块**里声明，而不是写进 `dataset_info.json`。这样一份 YAML 就是一次实验的完整快照，同一批数据可被不同实验以不同课程复用而无需改动共享的 `dataset_info.json`。
+
+### 2.1 在 `dataset_info.json` 里只描述数据本身
 
 ```json
 {
-  "math_hard":    { "file_name": "math.json",   "epoch": 2, "priority": 3 },
-  "general_chat": { "file_name": "chat.json",   "epoch": 1, "priority": 1 },
-  "safety_tail":  { "file_name": "safety.json", "epoch": 1, "priority": 0 }
+  "math_hard":    { "file_name": "math.json",   "formatting": "sharegpt" },
+  "general_chat": { "file_name": "chat.json",   "formatting": "sharegpt" },
+  "safety_tail":  { "file_name": "safety.json", "formatting": "sharegpt" }
 }
 ```
 
-- `math_hard` 复制 2 份、优先级最高 → 前期最密集；
-- `safety_tail` 优先级最低 → 末期最密集；
-- `general_chat` 居中。
-
-### 2.2 在训练 YAML 里开启模式并设置全局参数
+### 2.2 在训练 YAML 里开启模式、设全局参数并声明每数据集课程
 
 ```yaml
 ### 数据
@@ -46,21 +44,33 @@ dataset: math_hard,general_chat,safety_tail
 mix_strategy: curriculum        # 开启课程式混合
 curriculum_strength: 0.8        # 全局倾斜强度 s ∈ [0,1]
 curriculum_num_buckets: 100     # 进度分桶数（平滑度）
+curriculum:                     # 每数据集课程（epoch / priority）
+  math_hard:    { epoch: 2, priority: 3 }   # 复制 2 份、优先级最高 → 前期最密集
+  general_chat: { epoch: 1, priority: 1 }   # 居中
+  safety_tail:  { epoch: 1, priority: 0 }   # 优先级最低 → 末期最密集
 
 ### 训练
 num_train_epochs: 1             # 重复请用 per-dataset epoch 表达，见 §6
 ```
 
+`curriculum` 的 key 必须出现在 `dataset` 列表里；`epoch` / `priority` 可各自省略（缺省 `epoch=1`、`priority=0.0`）。CLI 传参时也可写成 JSON 字符串（如 `--curriculum '{"math_hard": {"epoch": 2}}'`）。
+
+> **兼容性**：若 `dataset_info.json` 里仍写了 `epoch` / `priority`，它们会作为**默认值**被 YAML 的 `curriculum` 块覆盖；推荐把这两项迁移到 YAML。
+
 就这样。框架会自动构造一个确定性的课程顺序，并强制使用顺序采样让该顺序真正到达 batch（见 §5）。
 
 ## 3. 配置参数详解
 
-### 3.1 每数据集字段（`dataset_info.json`）
+### 3.1 每数据集字段（训练 YAML 的 `curriculum` 块）
+
+每个 key 为 `dataset` 列表中的数据集名，value 为下表字段组成的映射：
 
 | 字段 | 类型 | 默认 | 含义 |
 |---|---|---|---|
 | `epoch` | 正整数 | `1` | 该数据集复制份数。总量 `N_i = 原始条数 × epoch`。 |
 | `priority` | 浮点数 | `0.0` | 相对优先级。**只看相对大小**，会被归一化到 `[-1, 1]`；最高者 → 前倾，最低者 → 后倾，相等则无倾斜。 |
+
+> 也可在 `dataset_info.json` 写同名字段作为默认值，但会被 YAML `curriculum` 块覆盖（见 §2）。
 
 > `priority` 用相对序即可，例如 `0/1/2/3` 或 `-1/0/1`，数值本身的绝对大小不重要——倾斜的“陡峭程度”由全局 `curriculum_strength` 控制。
 
@@ -71,6 +81,7 @@ num_train_epochs: 1             # 重复请用 per-dataset epoch 表达，见 §
 | `mix_strategy` | 枚举 | `concat` | 设为 `curriculum` 开启本模式。 |
 | `curriculum_strength` | float ∈ [0,1] | `1.0` | 全局倾斜强度 `s`。`s=0` 退化为普通按量混合（无课程效果）；`s` 越大，前/后倾斜越陡。 |
 | `curriculum_num_buckets` | int ≥ 1 | `100` | 把训练进度切成多少个桶。桶内随机打散；桶越多，课程过渡越平滑、粒度越细。 |
+| `curriculum` | mapping / JSON str | `None` | 每数据集 `{epoch, priority}` 映射（见 §3.1）。仅在 `mix_strategy=curriculum` 下有效。 |
 
 ## 4. 算法原理
 
@@ -136,9 +147,9 @@ G_i(x) = x + s · pn_i · x · (1 − x),   G_i(0) = 0,  G_i(1) = 1
 | 文件 | 改动 |
 |---|---|
 | `src/llamafactory/data/parser.py` | `DatasetAttr` 新增 `epoch`、`priority` 字段，并在 `join()` 中从 `dataset_info.json` 读取。 |
-| `src/llamafactory/hparams/data_args.py` | `mix_strategy` 增加 `"curriculum"`；新增 `curriculum_strength`、`curriculum_num_buckets`；`__post_init__` 增加 streaming / interleave_probs / val_size / 取值范围等校验。 |
+| `src/llamafactory/hparams/data_args.py` | `mix_strategy` 增加 `"curriculum"`；新增 `curriculum_strength`、`curriculum_num_buckets`、`curriculum`（每数据集 `{epoch, priority}` 映射，支持 YAML dict / JSON 字符串）；`__post_init__` 增加 streaming / interleave_probs / val_size / 取值范围 / `curriculum` 映射结构等校验。 |
 | `src/llamafactory/data/data_utils.py` | 新增纯函数 `_curriculum_bucket_quota(...)`（CDF + 最大余数分桶配额，质量守恒）；新增 `build_curriculum_dataset(...)`（epoch 复制 + 桶内 seeded 打散 + `Dataset.select` 物化）；`merge_dataset` 新增 `curriculum` 分支（在单数据集快捷返回之前）及可选 `epochs`/`priorities` 参数。 |
-| `src/llamafactory/data/loader.py` | `_get_merged_dataset` 透传每数据集的 `epoch`/`priority` 到 `merge_dataset`。 |
+| `src/llamafactory/data/loader.py` | `_get_merged_dataset` 用 YAML `curriculum` 块覆盖每数据集的 `epoch`/`priority`（覆盖 `dataset_info.json` 默认值），再透传到 `merge_dataset`。 |
 | `src/llamafactory/hparams/parser.py` | `get_train_args` 中：curriculum 模式自动置 `disable_shuffling=True`、拒绝 `group_by_length`、`num_train_epochs>1` 告警。 |
 
 关键函数签名：

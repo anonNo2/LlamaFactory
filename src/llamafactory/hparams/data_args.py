@@ -15,6 +15,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import json
 from dataclasses import asdict, dataclass, field
 from typing import Any, Literal
 
@@ -78,6 +79,16 @@ class DataArguments:
     curriculum_num_buckets: int = field(
         default=100,
         metadata={"help": "Number of progress buckets for curriculum mixing; higher is smoother."},
+    )
+    curriculum: dict | str | None = field(
+        default=None,
+        metadata={
+            "help": (
+                "Per-dataset curriculum config, mapping dataset name to `{epoch, priority}`. "
+                "These are training/strategy attributes and override any `epoch`/`priority` set in "
+                "dataset_info.json. Pass a mapping in YAML, or a JSON string on the CLI."
+            )
+        },
     )
     overwrite_cache: bool = field(
         default=False,
@@ -196,6 +207,35 @@ class DataArguments:
 
             if self.curriculum_num_buckets < 1:
                 raise ValueError("`curriculum_num_buckets` must be >= 1.")
+
+        # normalize per-dataset curriculum config: dict from YAML, or JSON string from the CLI
+        if isinstance(self.curriculum, str) and self.curriculum.strip().startswith("{"):
+            self.curriculum = json.loads(self.curriculum)
+
+        if self.curriculum is not None:
+            if self.mix_strategy != "curriculum":
+                raise ValueError("`curriculum` per-dataset config is only valid for `mix_strategy=curriculum`.")
+
+            if not isinstance(self.curriculum, dict):
+                raise ValueError("`curriculum` must be a mapping of dataset name to `{epoch, priority}`.")
+
+            known_datasets = set(self.dataset or [])
+            for name, cfg in self.curriculum.items():
+                if name not in known_datasets:
+                    raise ValueError(f"`curriculum` references dataset `{name}` that is not listed in `dataset`.")
+
+                if not isinstance(cfg, dict):
+                    raise ValueError(f"`curriculum[{name}]` must be a mapping with optional `epoch`/`priority`.")
+
+                if "epoch" in cfg and (
+                    isinstance(cfg["epoch"], bool) or not isinstance(cfg["epoch"], int) or cfg["epoch"] < 1
+                ):
+                    raise ValueError(f"`curriculum[{name}].epoch` must be a positive integer.")
+
+                if "priority" in cfg and (
+                    isinstance(cfg["priority"], bool) or not isinstance(cfg["priority"], (int, float))
+                ):
+                    raise ValueError(f"`curriculum[{name}].priority` must be a number.")
 
         if self.streaming and self.val_size > 1e-6 and self.val_size < 1:
             raise ValueError("Streaming mode should have an integer val size.")

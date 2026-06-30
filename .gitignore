@@ -181,3 +181,8 @@ wandb/
 swanlog/
 generated_predictions.jsonl
 predictions_score.json
+
+# curriculum feature: local datasets & training run artifacts (keep yaml configs)
+data/sft_v1/
+llamafactory_runs/**/*.log
+llamafactory_runs/**/*.png

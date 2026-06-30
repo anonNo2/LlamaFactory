@@ -1,4 +1,39 @@
 {
+  "sftv1_special_eq": {
+    "file_name": "sft_v1/special_eq.json",
+    "formatting": "sharegpt",
+    "columns": { "messages": "conversations", "system": "system" }
+  },
+  "sftv1_openhermes": {
+    "file_name": "sft_v1/openhermes.json",
+    "formatting": "sharegpt",
+    "columns": { "messages": "conversations", "system": "system" }
+  },
+  "sftv1_wizard_zh": {
+    "file_name": "sft_v1/wizard_zh.json",
+    "formatting": "sharegpt",
+    "columns": { "messages": "conversations", "system": "system" }
+  },
+  "sftv1_wizard_en": {
+    "file_name": "sft_v1/wizard_en.json",
+    "formatting": "sharegpt",
+    "columns": { "messages": "conversations", "system": "system" }
+  },
+  "sftv1_coig_cqia": {
+    "file_name": "sft_v1/coig_cqia.json",
+    "formatting": "sharegpt",
+    "columns": { "messages": "conversations", "system": "system" }
+  },
+  "sftv1_minimind": {
+    "file_name": "sft_v1/minimind.json",
+    "formatting": "sharegpt",
+    "columns": { "messages": "conversations", "system": "system" }
+  },
+  "sftv1_redgpt": {
+    "file_name": "sft_v1/redgpt.json",
+    "formatting": "sharegpt",
+    "columns": { "messages": "conversations", "system": "system" }
+  },
   "identity": {
     "file_name": "identity.json"
   },

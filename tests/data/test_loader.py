@@ -157,3 +157,72 @@ def test_curriculum_end_to_end_counts(tmp_path):
         overwrite_cache=True,
     )
     assert len(dataset_module["train_dataset"]) == 20 * 2 + 10 * 1
+
+
+@pytest.mark.runs_on(["cpu", "mps"])
+def test_curriculum_mapping_requires_curriculum_strategy():
+    with pytest.raises(ValueError, match="mix_strategy=curriculum"):
+        DataArguments(dataset="a,b", curriculum={"a": {"epoch": 2}})
+
+
+@pytest.mark.runs_on(["cpu", "mps"])
+def test_curriculum_mapping_rejects_unknown_dataset():
+    with pytest.raises(ValueError, match="not listed in `dataset`"):
+        DataArguments(dataset="a,b", mix_strategy="curriculum", curriculum={"c": {"epoch": 2}})
+
+
+@pytest.mark.runs_on(["cpu", "mps"])
+def test_curriculum_mapping_rejects_non_positive_epoch():
+    with pytest.raises(ValueError, match="epoch"):
+        DataArguments(dataset="a", mix_strategy="curriculum", curriculum={"a": {"epoch": 0}})
+
+
+@pytest.mark.runs_on(["cpu", "mps"])
+def test_curriculum_mapping_rejects_non_numeric_priority():
+    with pytest.raises(ValueError, match="priority"):
+        DataArguments(dataset="a", mix_strategy="curriculum", curriculum={"a": {"priority": "high"}})
+
+
+@pytest.mark.runs_on(["cpu", "mps"])
+def test_curriculum_mapping_parses_json_string():
+    args = DataArguments(
+        dataset="a,b",
+        mix_strategy="curriculum",
+        curriculum='{"a": {"epoch": 2, "priority": 3}, "b": {"priority": 1}}',
+    )
+    assert args.curriculum == {"a": {"epoch": 2, "priority": 3}, "b": {"priority": 1}}
+
+
+@pytest.mark.runs_on(["cpu", "mps"])
+def test_curriculum_yaml_overrides_dataset_info(tmp_path):
+    samples_a = [{"instruction": "q", "input": "", "output": "a"} for _ in range(20)]
+    samples_b = [{"instruction": "q", "input": "", "output": "b"} for _ in range(10)]
+    (tmp_path / "a.json").write_text(json.dumps(samples_a))
+    (tmp_path / "b.json").write_text(json.dumps(samples_b))
+    # dataset_info.json declares a stale epoch for `a`; the YAML curriculum block must win.
+    info = {
+        "a": {"file_name": "a.json", "epoch": 5, "priority": 0},
+        "b": {"file_name": "b.json"},
+    }
+    (tmp_path / "dataset_info.json").write_text(json.dumps(info))
+
+    dataset_module = load_dataset_module(
+        model_name_or_path=TINY_LLAMA3,
+        stage="sft",
+        do_train=True,
+        finetuning_type="full",
+        template="llama3",
+        dataset="a,b",
+        dataset_dir=str(tmp_path),
+        cutoff_len=512,
+        output_dir="dummy_dir",
+        overwrite_output_dir=True,
+        fp16=True,
+        mix_strategy="curriculum",
+        curriculum_strength=0.8,
+        curriculum_num_buckets=10,
+        curriculum={"a": {"epoch": 2, "priority": 3}, "b": {"epoch": 1, "priority": 0}},
+        overwrite_cache=True,
+    )
+    # epoch for `a` comes from the YAML (2), not dataset_info.json (5).
+    assert len(dataset_module["train_dataset"]) == 20 * 2 + 10 * 1

@@ -179,6 +179,15 @@ def _get_merged_dataset(
         if (stage == "rm" and dataset_attr.ranking is False) or (stage != "rm" and dataset_attr.ranking is True):
             raise ValueError("The dataset is not applicable in the current training stage.")
 
+        # curriculum epoch/priority are training-time attributes: prefer the YAML `curriculum`
+        # mapping over any defaults declared in dataset_info.json.
+        if data_args.curriculum and dataset_name in data_args.curriculum:
+            override = data_args.curriculum[dataset_name]
+            if "epoch" in override:
+                dataset_attr.epoch = override["epoch"]
+            if "priority" in override:
+                dataset_attr.priority = override["priority"]
+
         datasets[dataset_name] = _load_single_dataset(dataset_attr, model_args, data_args, training_args)
         dataset_attrs.append(dataset_attr)
 

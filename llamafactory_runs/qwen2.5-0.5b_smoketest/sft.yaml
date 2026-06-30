@@ -1,0 +1,54 @@
+### model
+model_name_or_path: /home/sribd/train_demo/models/Qwen/Qwen2.5-0.5B-Instruct
+trust_remote_code: true
+
+### method
+stage: sft
+do_train: true
+finetuning_type: full
+
+### dataset
+dataset: sftv1_special_eq,sftv1_openhermes,sftv1_wizard_zh,sftv1_wizard_en,sftv1_coig_cqia,sftv1_minimind,sftv1_redgpt
+mix_strategy: curriculum
+curriculum_strength: 0.8
+curriculum_num_buckets: 20
+# Same per-dataset curriculum block as the full run — this is what the smoke test exercises.
+curriculum:
+  sftv1_special_eq: { epoch: 4, priority: 1 }
+  sftv1_openhermes: { epoch: 1, priority: 4 }
+  sftv1_wizard_zh:  { epoch: 1, priority: 3 }
+  sftv1_wizard_en:  { epoch: 1, priority: 3 }
+  sftv1_coig_cqia:  { epoch: 1, priority: 1 }
+  sftv1_minimind:   { epoch: 1, priority: 3 }
+  sftv1_redgpt:     { epoch: 1, priority: 2 }
+template: qwen
+cutoff_len: 8192
+max_samples: 200          # smoke: tiny per-dataset cap
+overwrite_cache: true
+preprocessing_num_workers: 16
+dataloader_num_workers: 8
+packing: true
+
+### output
+output_dir: saves/qwen2.5-0.5b/full/sft_smoketest
+logging_steps: 1
+save_strategy: "no"       # smoke: don't write checkpoints
+plot_loss: true
+overwrite_output_dir: true
+save_only_model: true
+report_to: none
+
+### swanlab (disabled for smoke test)
+use_swanlab: false
+
+### train
+per_device_train_batch_size: 2
+gradient_accumulation_steps: 4
+learning_rate: 1.0e-5
+max_steps: 20             # smoke: hard cap, ignores num_train_epochs
+num_train_epochs: 1.0
+lr_scheduler_type: cosine
+warmup_ratio: 0.1
+bf16: true
+ddp_timeout: 180000000
+resume_from_checkpoint: null
