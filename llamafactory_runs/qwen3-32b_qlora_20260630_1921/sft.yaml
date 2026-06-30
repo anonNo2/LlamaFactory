@@ -1,0 +1,68 @@
+### model
+# Qwen3-32B (bf16, ~62GB) cannot be full/LoRA-tuned on a single 48GB GPU.
+# QLoRA (4-bit NF4 base + LoRA adapters) is the only viable method here:
+# quantized base ~16GB + LoRA/activations fits within the RTX A6000 48GB budget.
+model_name_or_path: /home/sribd/train_demo/models/Qwen3-32B
+trust_remote_code: true
+
+### method
+stage: sft
+do_train: true
+finetuning_type: lora
+quantization_bit: 4
+quantization_method: bnb
+lora_rank: 16
+lora_alpha: 32
+lora_dropout: 0.05
+lora_target: all
+
+### dataset
+dataset: sftv1_special_eq,sftv1_openhermes,sftv1_wizard_zh,sftv1_wizard_en,sftv1_coig_cqia,sftv1_minimind,sftv1_redgpt
+mix_strategy: curriculum
+curriculum_strength: 0.8
+curriculum_num_buckets: 20
+# Per-dataset curriculum schedule (training-time attributes, not data definitions).
+# epoch = replication factor (total volume); priority = relative ordering (higher = earlier).
+curriculum:
+  sftv1_special_eq: { epoch: 4, priority: 1 }
+  sftv1_openhermes: { epoch: 1, priority: 4 }
+  sftv1_wizard_zh:  { epoch: 1, priority: 3 }
+  sftv1_wizard_en:  { epoch: 1, priority: 3 }
+  sftv1_coig_cqia:  { epoch: 1, priority: 1 }
+  sftv1_minimind:   { epoch: 1, priority: 3 }
+  sftv1_redgpt:     { epoch: 1, priority: 2 }
+template: qwen3
+cutoff_len: 2048
+max_samples: 10000
+overwrite_cache: true
+preprocessing_num_workers: 16
+dataloader_num_workers: 8
+packing: true
+
+### output
+output_dir: saves/qwen3-32b/qlora/sft_20260630_1921
+logging_steps: 5
+save_strategy: steps
+save_steps: 500
+save_total_limit: 10
+plot_loss: true
+overwrite_output_dir: true
+save_only_model: true
+report_to: none
+
+### swanlab (cloud; credential stored via `swanlab login`, not in this file)
+use_swanlab: true
+swanlab_project: qwen3-32b-sft-v1
+swanlab_run_name: curriculum-qlora-sft-20260630_1921
+swanlab_mode: cloud
+
+### train
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 16
+learning_rate: 1.0e-4
+num_train_epochs: 1.0
+lr_scheduler_type: cosine
+warmup_ratio: 0.1
+bf16: true
+ddp_timeout: 180000000
+resume_from_checkpoint: null
